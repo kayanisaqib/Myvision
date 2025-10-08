@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Ultimate Ascent - Creative Master Shot</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Three.js Core -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Load Three.js Post-Processing Extensions for Bloom Effect -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+    <!-- Load Tone.js for Immersive Sound Design -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <style>
+        /* Custom CSS for a dark, futuristic aesthetic and mobile responsiveness */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Deep charcoal background */
+            overflow: hidden; /* Prevent scrolling */
+        }
+        #logo-container {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+        canvas {
+            display: block;
+        }
+        /* Ensure the canvas fills the container */
+        #three-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        /* Style for the necessary "Start Audio" button */
+        #audio-start-button {
+            position: absolute;
+            z-index: 100;
+            padding: 1rem 2rem;
+            background-color: #ff0000;
+            color: white;
+            font-weight: bold;
+            border: none;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 15px rgba(255, 0, 0, 0.5);
+            cursor: pointer;
+            transition: all 0.3s ease;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+        #audio-start-button:hover {
+            background-color: #ff4500;
+            box-shadow: 0 4px 20px rgba(255, 69, 0, 0.8);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="logo-container">
+        <canvas id="three-canvas"></canvas>
+    </div>
+    
+    <!-- Button required to start audio context in modern browsers -->
+    <button id="audio-start-button">
+        Start Immersion
+    </button>
+
+    <script>
+        // Global variables for Three.js
+        let scene, camera, renderer, crystal, shadowCore, particlesA, particlesB, composer, stars;
+        let mouseX = 0, mouseY = 0;
+        let windowHalfX = window.innerWidth / 2;
+        let windowHalfY = window.innerHeight / 2;
+        const clock = new THREE.Clock();
+
+        // Constants for animation control
+        const FLOW_SPEED = 1.0;
+        const Z_RANGE = 40; 
+        const PARTICLE_COUNT = 2000;
+        const STAR_COUNT = 5000; 
+        // Removed COLOR_CYCLE_DURATION
+
+        // Tone.js variables
+        let pulseSynth, sparkleSynth;
+        let audioContextStarted = false;
+
+        // --- Utility Functions ---
+
+        /**
+         * Clamps the delta time to prevent animation jumps when the tab is out of focus.
+         */
+        function getClampedDelta() {
+            let delta = clock.getDelta();
+            if (delta > 0.066) { // Max delta at 15 FPS
+                delta = 0.066;
+            }
+            return delta;
+        }
+
+        // Removed getAdaptiveColor function
+        
+        // --- Sound Design Setup (Tone.js) ---
+
+        function initAudio() {
+            // Check if audio is already running
+            if (audioContextStarted) return;
+            
+            // 1. Master Output and Reverb
+            const reverb = new Tone.Reverb(5).toDestination();
+            reverb.wet.value = 0.4;
+            
+            // 2. Pulse Synth (Low-frequency hum matching Torus pulse)
+            pulseSynth = new Tone.MembraneSynth({
+                "pitchDecay": 0.05,
+                "octaves": 0,
+                "envelope": {
+                    "attack": 0.001,
+                    "decay": 0.4,
+                    "sustain": 0.0,
+                    "release": 0.8,
+                },
+                "oscillator": {
+                    "type": "sine"
+                }
+            }).connect(reverb);
+            pulseSynth.volume.value = -15; // Keep it subtle and deep
+
+            // 3. Sparkle Synth (High-frequency particle effect)
+            sparkleSynth = new Tone.NoiseSynth({
+                "noise": {
+                    "type": "white"
+                },
+                "envelope": {
+                    "attack": 0.005,
+                    "decay": 0.1,
+                    "sustain": 0
+                }
+            }).connect(reverb);
+            sparkleSynth.volume.value = -25; // Very subtle sparkle
+
+            audioContextStarted = true;
+            document.getElementById('audio-start-button').style.display = 'none';
+
+            // Start a pulsing event that matches the visual rhythm (2.5x per second)
+            Tone.Transport.scheduleRepeat(time => {
+                pulseSynth.triggerAttackRelease("C1", "8n", time);
+                // Trigger a sparkle randomly for the flow effect
+                if (Math.random() > 0.6) {
+                    sparkleSynth.triggerAttackRelease("32n", time + Math.random() * 0.1);
+                }
+            }, "0.4s"); // 1 / 2.5 pulses per second = 0.4s interval
+
+            Tone.Transport.start();
+        }
+        
+        // --- Core 3D Setup ---
+
+        function init() {
+            try {
+                const canvas = document.getElementById('three-canvas');
+
+                // 1. Scene setup
+                scene = new THREE.Scene();
+                scene.fog = new THREE.Fog(0x0d1117, 10, 150);
+
+                // 2. Camera setup 
+                camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                camera.position.z = 50;
+
+                // 3. Renderer setup
+                renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(window.devicePixelRatio);
+
+                // 4. Lighting
+                const ambientLight = new THREE.AmbientLight(0x404040, 3);
+                scene.add(ambientLight);
+
+                const directionalLight = new THREE.DirectionalLight(0xffffff, 4);
+                directionalLight.position.set(5, 10, 7.5);
+                scene.add(directionalLight);
+                
+                // ENHANCEMENT: Point light focused on the center to give the Torus gold reflections
+                const pointLight = new THREE.PointLight(0xffd700, 15, 100); // Bright Gold light
+                pointLight.position.set(0, 0, 0); 
+                scene.add(pointLight);
+
+                // 5. Create the central Gateway (Torus)
+                const torusGeometry = new THREE.TorusGeometry(10, 2, 16, 100); 
+                const torusMaterial = new THREE.MeshPhysicalMaterial({
+                    color: 0xfff0c0, // Subtle gold tint added here
+                    metalness: 1.0, 
+                    roughness: 0.05,
+                    clearcoat: 1.0,
+                    clearcoatRoughness: 0.1,
+                    reflectivity: 1.0
+                });
+                crystal = new THREE.Mesh(torusGeometry, torusMaterial);
+                scene.add(crystal);
+                
+                // 6. Shadow Core (Dark and non-reflective to contrast gold)
+                const coreGeometry = new THREE.OctahedronGeometry(4); 
+                const coreMaterial = new THREE.MeshStandardMaterial({
+                    color: 0x010101, // Very dark
+                    emissive: 0x000000,
+                    metalness: 0.0,
+                    roughness: 1.0, // Non-reflective
+                    transparent: true,
+                    opacity: 0.1 
+                });
+                shadowCore = new THREE.Mesh(coreGeometry, coreMaterial);
+                scene.add(shadowCore);
+
+
+                // 7. Add Starfield Background (Unchanged)
+                const starGeometry = new THREE.BufferGeometry();
+                const starVertices = [];
+                for (let i = 0; i < STAR_COUNT; i++) {
+                    const x = (Math.random() - 0.5) * 400;
+                    const y = (Math.random() - 0.5) * 400;
+                    const z = (Math.random() - 0.5) * 400;
+                    starVertices.push(x, y, z);
+                }
+                starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+                
+                const starMaterial = new THREE.PointsMaterial({
+                    color: 0xaaaaaa,
+                    size: 0.3,
+                    transparent: true,
+                    opacity: 0.7
+                });
+                stars = new THREE.Points(starGeometry, starMaterial);
+                scene.add(stars);
+
+
+                // 8. Create Particle Trails (Restored static Red/Gold colors)
+                const positionsA = new Float32Array(PARTICLE_COUNT * 3);
+                const positionsB = new Float32Array(PARTICLE_COUNT * 3);
+                
+                for (let i = 0; i < PARTICLE_COUNT; i++) {
+                    const i3 = i * 3;
+                    positionsA[i3] = (Math.random() - 0.5) * 5;
+                    positionsA[i3 + 1] = (Math.random() - 0.5) * 5;
+                    positionsA[i3 + 2] = (i / PARTICLE_COUNT) * Z_RANGE - (Z_RANGE / 2);
+
+                    positionsB[i3] = (Math.random() - 0.5) * 5;
+                    positionsB[i3 + 1] = (Math.random() - 0.5) * 5;
+                    positionsB[i3 + 2] = -((i / PARTICLE_COUNT) * Z_RANGE - (Z_RANGE / 2));
+                }
+
+                const geometryA = new THREE.BufferGeometry();
+                geometryA.setAttribute('position', new THREE.BufferAttribute(positionsA, 3));
+                const materialA = new THREE.PointsMaterial({
+                    color: 0xff0000, // Fixed Red
+                    size: 0.2, 
+                    blending: THREE.AdditiveBlending,
+                    transparent: true,
+                    depthWrite: false
+                });
+                particlesA = new THREE.Points(geometryA, materialA);
+                scene.add(particlesA);
+
+                const geometryB = new THREE.BufferGeometry();
+                geometryB.setAttribute('position', new THREE.BufferAttribute(positionsB, 3));
+                const materialB = new THREE.PointsMaterial({
+                    color: 0xffd700, // Fixed Bright Gold
+                    size: 0.15, 
+                    blending: THREE.AdditiveBlending,
+                    transparent: true,
+                    depthWrite: false
+                });
+                particlesB = new THREE.Points(geometryB, materialB);
+                scene.add(particlesB);
+
+                // 9. Post-Processing Setup (Bloom Effect)
+                if (typeof THREE.EffectComposer !== 'undefined' && typeof THREE.UnrealBloomPass !== 'undefined') {
+                    composer = new THREE.EffectComposer(renderer);
+                    composer.addPass(new THREE.RenderPass(scene, camera));
+
+                    const bloomPass = new THREE.UnrealBloomPass(
+                        new THREE.Vector2(window.innerWidth, window.innerHeight),
+                        1.8, // Increased strength for more dramatic glow
+                        0.4, 
+                        0.80 
+                    );
+                    composer.addPass(bloomPass);
+                } else {
+                    console.error("Bloom Effect scripts did not load. Falling back to standard rendering.");
+                    composer = null;
+                }
+
+                // 10. Event listeners
+                document.addEventListener('mousemove', onDocumentMouseMove, false);
+                document.addEventListener('touchmove', onDocumentTouchMove, false);
+                window.addEventListener('resize', onWindowResize, false);
+                
+            } catch (error) {
+                console.error("Initialization Error:", error);
+            }
+        }
+
+        // --- Event Handlers & Audio Start ---
+
+        function onWindowResize() {
+            windowHalfX = window.innerWidth / 2;
+            windowHalfY = window.innerHeight / 2;
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (composer) {
+                composer.setSize(window.innerWidth, window.innerHeight); 
+            }
+        }
+
+        function onDocumentMouseMove(event) {
+            mouseX = (event.clientX - windowHalfX) * 0.5;
+            mouseY = (event.clientY - windowHalfY) * 0.5;
+        }
+        
+        function onDocumentTouchMove(event) {
+            if (event.touches.length === 1) {
+                event.preventDefault();
+                mouseX = (event.touches[0].pageX - windowHalfX) * 1.5;
+                mouseY = (event.touches[0].pageY - windowHalfY) * 1.5;
+            }
+        }
+        
+        document.getElementById('audio-start-button').addEventListener('click', () => {
+             // Tone.js requires this to run inside a user action
+            Tone.start(); 
+            initAudio();
+        });
+
+
+        // --- Animation Loop ---
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = getClampedDelta();
+            const time = clock.getElapsedTime();
+            
+            // REMOVED: Adaptive Color Cycle logic. Particles now use static Red/Gold colors defined in init().
+
+            // 1. Camera Movement
+            camera.position.x += ( (mouseX / 400) - camera.position.x ) * 0.05;
+            camera.position.y += ( -(mouseY / 400) - camera.position.y ) * 0.05;
+            camera.lookAt(scene.position);
+
+            // 2. Torus and Shadow Core Rotation and Rhythmic Pulse
+            crystal.rotation.x += 0.001 * delta * 60; 
+            crystal.rotation.y += 0.005 * delta * 60; 
+            crystal.rotation.z += 0.002 * delta * 60;
+            
+            shadowCore.rotation.x -= 0.008 * delta * 60; // Counter-rotate
+            shadowCore.rotation.y += 0.010 * delta * 60;
+
+            // Rhythmic Pulse effect: Scale the Torus subtly
+            const pulseTime = time * 2.5;
+            const scaleFactor = 1.0 + Math.sin(pulseTime) * 0.02; 
+            crystal.scale.set(scaleFactor, scaleFactor, scaleFactor);
+            shadowCore.scale.set(1.0 + Math.sin(pulseTime) * 0.01, 1.0 + Math.sin(pulseTime) * 0.01, 1.0 + Math.sin(pulseTime) * 0.01);
+
+
+            // 3. Particle Movement (Gateway Flow)
+            if (particlesA) {
+                const positionsA = particlesA.geometry.attributes.position.array;
+                const particleCount = positionsA.length / 3;
+
+                for (let i = 0; i < particleCount; i++) {
+                    const i3 = i * 3;
+                    positionsA[i3 + 2] += delta * FLOW_SPEED * 5; 
+                    
+                    if (positionsA[i3 + 2] > (Z_RANGE / 2)) {
+                        positionsA[i3 + 2] -= Z_RANGE;
+                    }
+
+                    const normalizedZ = Math.abs(positionsA[i3 + 2] / (Z_RANGE / 2));
+                    particlesA.material.opacity = 1 - normalizedZ * 0.7; 
+
+                    const angle = time * 0.3 + i * 0.01;
+                    positionsA[i3] += Math.cos(angle) * 0.05 * delta * 60;
+                    positionsA[i3 + 1] += Math.sin(angle) * 0.05 * delta * 60;
+                }
+                particlesA.geometry.attributes.position.needsUpdate = true;
+                particlesA.rotation.z += 0.003 * delta * 60;
+            }
+            
+            // Group B (Gold/Inverse): Flowing inward 
+            if (particlesB) {
+                const positionsB = particlesB.geometry.attributes.position.array;
+                const particleCount = positionsB.length / 3;
+
+                for (let i = 0; i < particleCount; i++) {
+                    const i3 = i * 3;
+                    positionsB[i3 + 2] -= delta * FLOW_SPEED * 4; 
+                    
+                    if (positionsB[i3 + 2] < -(Z_RANGE / 2)) {
+                        positionsB[i3 + 2] += Z_RANGE;
+                    }
+
+                    const normalizedZ = Math.abs(positionsB[i3 + 2] / (Z_RANGE / 2));
+                    particlesB.material.opacity = 1 - normalizedZ * 0.7; 
+
+                    const angle = -time * 0.3 - i * 0.01;
+                    positionsB[i3] += Math.cos(angle) * 0.05 * delta * 60;
+                    positionsB[i3 + 1] += Math.sin(angle) * 0.05 * delta * 60;
+                }
+                particlesB.geometry.attributes.position.needsUpdate = true;
+                particlesB.rotation.z -= 0.005 * delta * 60;
+            }
+
+            // 4. Render
+            if (composer) {
+                renderer.clear();
+                composer.render();
+            } else if (renderer) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        // Initialize and start the loop
+        window.onload = function () {
+            init();
+            animate();
+        };
+
+    </script>
+
+</body>
+</html>
+
